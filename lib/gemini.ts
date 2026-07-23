@@ -1,4 +1,8 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
+import { GoogleAIFileManager } from "@google/generative-ai/server";
+import { writeFile, unlink } from "fs/promises";
+import { join } from "path";
+import { tmpdir } from "os";
 import logger from "./logger";
 
 export interface FeedbackRequest {
@@ -23,18 +27,41 @@ export interface AudioFeedbackRequest {
   targetPhonemes: string[];
 }
 
-// Lazy singleton to avoid module-level initialization errors during build
+// Lazy singletons to avoid module-level initialization errors during build
 let _model: GenerativeModel | undefined;
+let _fileManager: GoogleAIFileManager | undefined;
+
+function getApiKey(): string {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("GEMINI_API_KEY environment variable is not set");
+  return apiKey;
+}
 
 function getModel(): GenerativeModel {
   if (_model) return _model;
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY environment variable is not set");
-  }
-  const genAI = new GoogleGenerativeAI(apiKey);
+  const genAI = new GoogleGenerativeAI(getApiKey());
   _model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
   return _model;
+}
+
+function getFileManager(): GoogleAIFileManager {
+  if (_fileManager) return _fileManager;
+  _fileManager = new GoogleAIFileManager(getApiKey());
+  return _fileManager;
+}
+
+function mimeTypeToExtension(mimeType: string): string {
+  const map: Record<string, string> = {
+    "audio/mp4": "mp4",
+    "audio/webm": "webm",
+    "audio/ogg": "ogg",
+    "audio/wav": "wav",
+    "audio/aac": "aac",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/flac": "flac",
+  };
+  return map[mimeType] ?? "audio";
 }
 
 // Local fallback: Levenshtein-based similarity score when Gemini is unavailable
@@ -137,19 +164,37 @@ export async function generateFeedbackFromAudio(
 音声が無音または関係ない内容の場合はスコアを0にしてください。
 すべて日本語で回答してください。`;
 
-  logger.debug("Calling Gemini API for audio feedback");
+  // iOS Safari は audio/mp4 を録音する。Gemini の inlineData は audio/mp4 非対応のため
+  // Files API にアップロードしてから fileData で参照する方式を使う。
+  const audioBuffer = Buffer.from(req.audioBase64, "base64");
+  const ext = mimeTypeToExtension(req.mimeType);
+  const tmpPath = join(tmpdir(), `pronunciation_${Date.now()}.${ext}`);
+  let uploadedFileName: string | undefined;
+
+  logger.debug("Uploading audio to Gemini Files API, mimeType:", req.mimeType, "size:", audioBuffer.length);
 
   try {
+    await writeFile(tmpPath, audioBuffer);
+
+    const fileManager = getFileManager();
+    const uploadResult = await fileManager.uploadFile(tmpPath, {
+      mimeType: req.mimeType,
+      displayName: "pronunciation_audio",
+    });
+    uploadedFileName = uploadResult.file.name;
+    logger.debug("Audio uploaded:", uploadResult.file.uri);
+
     const model = getModel();
     const result = await model.generateContent([
       {
-        inlineData: {
-          mimeType: req.mimeType,
-          data: req.audioBase64,
+        fileData: {
+          mimeType: uploadResult.file.mimeType,
+          fileUri: uploadResult.file.uri,
         },
       },
       prompt,
     ]);
+
     const responseText = result.response.text();
     const jsonMatch = responseText.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
@@ -159,9 +204,9 @@ export async function generateFeedbackFromAudio(
     parsed.score = Math.max(0, Math.min(100, Math.round(parsed.score)));
     return parsed;
   } catch (error) {
-    logger.debug(
+    logger.error(
       "Gemini audio feedback failed:",
-      error instanceof Error ? error.message : error
+      error instanceof Error ? error.message : String(error)
     );
     return {
       score: 0,
@@ -171,6 +216,13 @@ export async function generateFeedbackFromAudio(
       phonemeIssues: req.targetPhonemes,
       recognizedText: "",
     };
+  } finally {
+    // 一時ファイルを削除
+    try { await unlink(tmpPath); } catch { /* ignore */ }
+    // Gemini Filesからも削除（非クリティカル）
+    if (uploadedFileName) {
+      try { await getFileManager().deleteFile(uploadedFileName); } catch { /* ignore */ }
+    }
   }
 }
 
