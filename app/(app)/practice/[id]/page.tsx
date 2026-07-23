@@ -17,6 +17,7 @@ import { PronunciationTipModal } from "@/components/practice/PronunciationTipMod
 import { Button } from "@/components/ui/Button";
 import { Toast, useToast } from "@/components/ui/Toast";
 import { AdBanner } from "@/components/ads/AdBanner";
+import { Logo } from "@/components/layout/Logo";
 import type { FeedbackResult } from "@/types/practice";
 
 type SessionStep = "ready" | "recorded" | "feedback";
@@ -134,6 +135,7 @@ export default function PracticeSessionPage() {
         style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
       >
         <div className="flex items-center gap-3">
+          <Logo size="sm" />
           <button
             onClick={() => router.back()}
             className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white min-h-[44px] min-w-[44px]"

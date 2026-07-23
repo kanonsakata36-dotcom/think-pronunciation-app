@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 
 export default function LandingPage() {
   return (
@@ -6,15 +7,19 @@ export default function LandingPage() {
       {/* Hero section */}
       <div className="flex flex-1 flex-col items-center justify-center gap-8 text-center">
         <div className="flex flex-col items-center gap-4">
-          <div className="flex h-24 w-24 items-center justify-center rounded-3xl bg-white/10 backdrop-blur-sm shadow-xl">
-            <span className="text-5xl">🎤</span>
+          <div className="rounded-3xl bg-white px-6 py-4 shadow-xl">
+            <Image
+              src="/logo.png"
+              alt="THiNK"
+              width={180}
+              height={72}
+              style={{ height: 72, width: "auto", objectFit: "contain" }}
+              priority
+            />
           </div>
-          <div>
-            <h1 className="text-5xl font-black tracking-tight">THINK</h1>
-            <p className="mt-2 text-lg font-medium text-cyan-200">
-              英語発音矯正アプリ
-            </p>
-          </div>
+          <p className="text-lg font-medium text-cyan-200">
+            英語発音矯正アプリ
+          </p>
         </div>
 
         <div className="max-w-xs">

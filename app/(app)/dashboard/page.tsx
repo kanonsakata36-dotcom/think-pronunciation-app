@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Card } from "@/components/ui/Card";
+import { Logo } from "@/components/layout/Logo";
 import { getDashboardStats } from "@/lib/storage";
 import { getPracticeContent } from "@/data/practiceContent";
 import type { DashboardStats } from "@/types/practice";
@@ -21,7 +22,10 @@ export default function DashboardPage() {
         className="bg-brand-navy px-4 pb-8 pt-4"
         style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
       >
-        <h1 className="text-2xl font-bold text-white">ダッシュボード</h1>
+        <div className="flex items-center justify-between">
+          <Logo />
+        </div>
+        <h1 className="mt-3 text-2xl font-bold text-white">ダッシュボード</h1>
         <p className="mt-1 text-sm text-cyan-200">あなたの練習記録</p>
       </div>
 

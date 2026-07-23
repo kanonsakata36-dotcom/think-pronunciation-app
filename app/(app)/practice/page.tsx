@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { practiceContent } from "@/data/practiceContent";
 import { Card } from "@/components/ui/Card";
+import { Logo } from "@/components/layout/Logo";
 import type { Difficulty, ContentType } from "@/types/practice";
 
 const DIFFICULTY_LABELS: Record<Difficulty, string> = {
@@ -38,7 +39,8 @@ export default function PracticeMenuPage() {
         className="bg-brand-navy px-4 pb-6 pt-4"
         style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
       >
-        <h1 className="text-2xl font-bold text-white">練習メニュー</h1>
+        <Logo />
+        <h1 className="mt-3 text-2xl font-bold text-white">練習メニュー</h1>
         <p className="mt-1 text-sm text-cyan-200">
           練習するコンテンツを選びましょう
         </p>
