@@ -1,8 +1,4 @@
 import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
-import { GoogleAIFileManager } from "@google/generative-ai/server";
-import { writeFile, unlink } from "fs/promises";
-import { join } from "path";
-import { tmpdir } from "os";
 import logger from "./logger";
 
 export interface FeedbackRequest {
@@ -27,9 +23,8 @@ export interface AudioFeedbackRequest {
   targetPhonemes: string[];
 }
 
-// Lazy singletons to avoid module-level initialization errors during build
+// Lazy singleton
 let _model: GenerativeModel | undefined;
-let _fileManager: GoogleAIFileManager | undefined;
 
 function getApiKey(): string {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -44,27 +39,134 @@ function getModel(): GenerativeModel {
   return _model;
 }
 
-function getFileManager(): GoogleAIFileManager {
-  if (_fileManager) return _fileManager;
-  _fileManager = new GoogleAIFileManager(getApiKey());
-  return _fileManager;
-}
+// -------------------------------------------------------------------
+// 音声フィードバック用: REST API を直接呼び出す（SDK非依存）
+// SDK の fileData シリアライズ問題 / audio/mp4 非対応を回避
+// -------------------------------------------------------------------
 
-function mimeTypeToExtension(mimeType: string): string {
-  const map: Record<string, string> = {
-    "audio/mp4": "mp4",
-    "audio/webm": "webm",
-    "audio/ogg": "ogg",
-    "audio/wav": "wav",
-    "audio/aac": "aac",
-    "audio/mpeg": "mp3",
-    "audio/mp3": "mp3",
-    "audio/flac": "flac",
+/**
+ * Gemini Files API に音声をアップロードし、ファイル URI を返す。
+ * 一時ファイル不要 - audioBuffer をそのままマルチパートリクエストで送信。
+ */
+async function uploadAudioToGeminiFiles(
+  audioBuffer: Buffer,
+  mimeType: string,
+  apiKey: string
+): Promise<{ uri: string; name: string; state: string }> {
+  const boundary = `boundary_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  const metaJson = JSON.stringify({ file: { displayName: "pronunciation_audio" } });
+
+  const bodyParts: Buffer[] = [
+    Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${metaJson}\r\n`
+    ),
+    Buffer.from(`--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`),
+    audioBuffer,
+    Buffer.from(`\r\n--${boundary}--`),
+  ];
+  const body = Buffer.concat(bodyParts);
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/upload/v1beta/files?uploadType=multipart&key=${apiKey}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": `multipart/related; boundary=${boundary}`,
+        "Content-Length": body.length.toString(),
+      },
+      body,
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Files API upload failed (${res.status}): ${errText}`);
+  }
+
+  const data = await res.json() as {
+    file: { uri: string; name: string; state: string };
   };
-  return map[mimeType] ?? "audio";
+  return { uri: data.file.uri, name: data.file.name, state: data.file.state };
 }
 
-// Local fallback: Levenshtein-based similarity score when Gemini is unavailable
+/**
+ * ファイルが ACTIVE になるまでポーリング（最大 5 秒）。
+ */
+async function waitForFileActive(
+  fileName: string,
+  apiKey: string
+): Promise<void> {
+  for (let i = 0; i < 10; i++) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/${fileName}?key=${apiKey}`
+    );
+    if (!res.ok) break; // エラーならスキップして試してみる
+    const data = await res.json() as { state: string };
+    if (data.state === "ACTIVE") return;
+    if (data.state === "FAILED") throw new Error(`File processing failed: ${fileName}`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+/**
+ * Gemini generateContent REST API を fileData で呼び出す。
+ */
+async function generateContentWithFileData(
+  fileUri: string,
+  mimeType: string,
+  prompt: string,
+  apiKey: string
+): Promise<string> {
+  const requestBody = {
+    contents: [
+      {
+        parts: [
+          { fileData: { mimeType, fileUri } },
+          { text: prompt },
+        ],
+      },
+    ],
+  };
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestBody),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini generate failed (${res.status}): ${errText}`);
+  }
+
+  const data = await res.json() as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+    error?: { message: string };
+  };
+
+  if (data.error) throw new Error(`Gemini API error: ${data.error.message}`);
+
+  return data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+}
+
+/**
+ * Gemini Files を削除（非クリティカル、失敗しても無視）。
+ */
+function deleteGeminiFile(fileName: string, apiKey: string): void {
+  fetch(
+    `https://generativelanguage.googleapis.com/v1beta/${fileName}?key=${apiKey}`,
+    { method: "DELETE" }
+  ).catch(() => { /* ignore */ });
+}
+
+// -------------------------------------------------------------------
+// Local fallback: Levenshtein-based similarity score
+// -------------------------------------------------------------------
 function levenshtein(a: string, b: string): number {
   const m = a.length, n = b.length;
   const dp: number[][] = Array.from({ length: m + 1 }, (_, i) =>
@@ -72,9 +174,10 @@ function levenshtein(a: string, b: string): number {
   );
   for (let i = 1; i <= m; i++) {
     for (let j = 1; j <= n; j++) {
-      dp[i][j] = a[i - 1] === b[j - 1]
-        ? dp[i - 1][j - 1]
-        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+      dp[i][j] =
+        a[i - 1] === b[j - 1]
+          ? dp[i - 1][j - 1]
+          : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
     }
   }
   return dp[m][n];
@@ -121,9 +224,10 @@ function localFallbackFeedback(req: FeedbackRequest): FeedbackResponse {
     feedback.push("もう一度お手本を聞いて、ゆっくり真似してみましょう。");
   }
 
-  const tips = req.targetPhonemes.length > 0
-    ? [`対象の音素 (${req.targetPhonemes.slice(0, 2).join(", ")}) に注意して練習しましょう。`]
-    : ["発音のコツボタンで詳しいヒントを確認してみてください。"];
+  const tips =
+    req.targetPhonemes.length > 0
+      ? [`対象の音素 (${req.targetPhonemes.slice(0, 2).join(", ")}) に注意して練習しましょう。`]
+      : ["発音のコツボタンで詳しいヒントを確認してみてください。"];
 
   return {
     score,
@@ -133,6 +237,10 @@ function localFallbackFeedback(req: FeedbackRequest): FeedbackResponse {
     phonemeIssues: score < 70 ? req.targetPhonemes : [],
   };
 }
+
+// -------------------------------------------------------------------
+// Public API
+// -------------------------------------------------------------------
 
 export async function generateFeedbackFromAudio(
   req: AudioFeedbackRequest
@@ -164,64 +272,69 @@ export async function generateFeedbackFromAudio(
 音声が無音または関係ない内容の場合はスコアを0にしてください。
 すべて日本語で回答してください。`;
 
-  // iOS Safari は audio/mp4 を録音する。Gemini の inlineData は audio/mp4 非対応のため
-  // Files API にアップロードしてから fileData で参照する方式を使う。
   const audioBuffer = Buffer.from(req.audioBase64, "base64");
-  const ext = mimeTypeToExtension(req.mimeType);
-  const tmpPath = join(tmpdir(), `pronunciation_${Date.now()}.${ext}`);
+
+  // 録音が空または極端に短い場合は早期リターン
+  if (audioBuffer.length < 500) {
+    logger.error("Audio buffer too small:", audioBuffer.length, "bytes");
+    return {
+      score: 0,
+      feedback: ["録音が短すぎます。タップ後にフレーズを発音し、発音し終わってからタップして停止してください。"],
+      tips: ["1〜3秒程度録音するとうまく採点できます。"],
+      overallComment: "もう一度チャレンジしてみよう！",
+      phonemeIssues: req.targetPhonemes,
+      recognizedText: "",
+    };
+  }
+
+  const apiKey = getApiKey();
   let uploadedFileName: string | undefined;
 
-  logger.debug("Uploading audio to Gemini Files API, mimeType:", req.mimeType, "size:", audioBuffer.length);
+  logger.debug("Uploading audio via REST, mimeType:", req.mimeType, "size:", audioBuffer.length);
 
   try {
-    await writeFile(tmpPath, audioBuffer);
+    // Step 1: アップロード
+    const uploaded = await uploadAudioToGeminiFiles(audioBuffer, req.mimeType, apiKey);
+    uploadedFileName = uploaded.name;
+    logger.debug("Uploaded file:", uploaded.uri, "state:", uploaded.state);
 
-    const fileManager = getFileManager();
-    const uploadResult = await fileManager.uploadFile(tmpPath, {
-      mimeType: req.mimeType,
-      displayName: "pronunciation_audio",
-    });
-    uploadedFileName = uploadResult.file.name;
-    logger.debug("Audio uploaded:", uploadResult.file.uri);
+    // Step 2: ACTIVE になるまで待機
+    if (uploaded.state !== "ACTIVE") {
+      await waitForFileActive(uploaded.name, apiKey);
+    }
 
-    const model = getModel();
-    const result = await model.generateContent([
-      {
-        fileData: {
-          mimeType: uploadResult.file.mimeType,
-          fileUri: uploadResult.file.uri,
-        },
-      },
+    // Step 3: 音声フィードバック生成
+    const responseText = await generateContentWithFileData(
+      uploaded.uri,
+      req.mimeType,
       prompt,
-    ]);
+      apiKey
+    );
+    logger.debug("Gemini response length:", responseText.length);
 
-    const responseText = result.response.text();
     const jsonMatch = responseText.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      throw new Error("Failed to parse Gemini audio response as JSON");
+      throw new Error(`No JSON in Gemini response: ${responseText.slice(0, 200)}`);
     }
+
     const parsed = JSON.parse(jsonMatch[0]) as FeedbackResponse;
     parsed.score = Math.max(0, Math.min(100, Math.round(parsed.score)));
     return parsed;
   } catch (error) {
-    logger.error(
-      "Gemini audio feedback failed:",
-      error instanceof Error ? error.message : String(error)
-    );
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.error("generateFeedbackFromAudio failed:", msg);
+    // エラー内容をフィードバックに含めてデバッグしやすくする
     return {
       score: 0,
-      feedback: ["音声の評価ができませんでした。もう一度試してください。"],
-      tips: ["マイクに近づいて、はっきりと話してみましょう。"],
+      feedback: ["採点サーバーでエラーが発生しました。もう一度試してください。"],
+      tips: [`エラー詳細: ${msg.slice(0, 100)}`],
       overallComment: "もう一度チャレンジしてみよう！",
       phonemeIssues: req.targetPhonemes,
       recognizedText: "",
     };
   } finally {
-    // 一時ファイルを削除
-    try { await unlink(tmpPath); } catch { /* ignore */ }
-    // Gemini Filesからも削除（非クリティカル）
     if (uploadedFileName) {
-      try { await getFileManager().deleteFile(uploadedFileName); } catch { /* ignore */ }
+      deleteGeminiFile(uploadedFileName, apiKey);
     }
   }
 }
@@ -254,7 +367,7 @@ export async function generatePronunciationFeedback(
 認識テキストが空または全く異なる場合はスコアを低くしてください。
 すべて日本語で回答してください。`;
 
-  logger.debug("Calling Gemini API for feedback");
+  logger.debug("Calling Gemini API for text feedback");
 
   try {
     const model = getModel();
@@ -270,8 +383,10 @@ export async function generatePronunciationFeedback(
     parsed.score = Math.max(0, Math.min(100, Math.round(parsed.score)));
     return parsed;
   } catch (error) {
-    // Gemini APIが使えない場合はローカルスコアリングにフォールバック
-    logger.debug("Gemini unavailable, using local fallback scoring:", error instanceof Error ? error.message : error);
+    logger.debug(
+      "Gemini unavailable, using local fallback scoring:",
+      error instanceof Error ? error.message : error
+    );
     return localFallbackFeedback(req);
   }
 }
