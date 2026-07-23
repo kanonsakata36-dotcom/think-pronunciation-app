@@ -14,7 +14,6 @@ interface UseSpeechRecognitionReturn {
   reset: () => void;
 }
 
-// Browser SpeechRecognition type declarations
 interface SpeechRecognitionEvent extends Event {
   results: SpeechRecognitionResultList;
   resultIndex: number;
@@ -52,120 +51,136 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
   const [transcript, setTranscript] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const retryCountRef = useRef(0);
+  const stateRef = useRef<RecognitionState>("idle");
 
-  useEffect(() => {
-    const SpeechRecognition =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
-    setIsSupported(!!SpeechRecognition);
+  // stateRef を state と同期させる
+  const updateState = useCallback((s: RecognitionState) => {
+    stateRef.current = s;
+    setState(s);
   }, []);
 
-  const startListeningInternal = useCallback((isRetry = false) => {
-    const SpeechRecognition =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    if (!SpeechRecognition) {
-      setErrorMessage(
-        "お使いのブラウザは音声認識に対応していません。Chrome または Safari をご利用ください。"
-      );
-      setState("error");
-      return;
-    }
-
-    if (!isRetry) {
-      setTranscript("");
-      setErrorMessage(null);
-      retryCountRef.current = 0;
-    }
-    setState("listening");
-
-    const recognition = new SpeechRecognition();
-    recognition.lang = "en-US";
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-
-    recognition.onstart = () => {
-      setState("listening");
-    };
-
-    recognition.onresult = (event: SpeechRecognitionEvent) => {
-      setState("processing");
-      retryCountRef.current = 0;
-      const result = event.results[event.resultIndex];
-      if (result) {
-        const text = result[0]?.transcript ?? "";
-        setTranscript(text);
-        setState("done");
-      }
-    };
-
-    recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-      if (event.error === "network" && retryCountRef.current < 2) {
-        // iOSのnetworkエラーは自動リトライ（最大2回）
-        retryCountRef.current += 1;
-        recognitionRef.current = null;
-        setTimeout(() => startListeningInternal(true), 500);
-        return;
-      }
-
-      let message = "音声認識エラーが発生しました。もう一度試してください。";
-      if (event.error === "not-allowed" || event.error === "permission-denied") {
-        message = "マイクへのアクセスが拒否されました。ブラウザの設定でマイクを許可してください。";
-      } else if (event.error === "network") {
-        message = "音声認識を開始できませんでした。ボタンをもう一度押してください。";
-      } else if (event.error === "no-speech") {
-        message = "音声が検出されませんでした。もう少し大きな声で話してみてください。";
-      } else if (event.error === "audio-capture") {
-        message = "マイクが検出されませんでした。マイクが接続されているか確認してください。";
-      }
-      setErrorMessage(message);
-      setState("error");
-    };
-
-    recognition.onend = () => {
-      setState((prev) => (prev === "listening" ? "idle" : prev));
-    };
-
-    recognitionRef.current = recognition;
+  useEffect(() => {
     try {
-      recognition.start();
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      setIsSupported(!!SR);
     } catch {
-      setErrorMessage("音声認識を開始できませんでした。もう一度試してください。");
-      setState("error");
+      setIsSupported(false);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const startListening = useCallback(() => {
-    startListeningInternal(false);
-  }, [startListeningInternal]);
+    try {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+      if (!SR) {
+        setErrorMessage("お使いのブラウザは音声認識に対応していません。Chrome または Safari をご利用ください。");
+        updateState("error");
+        return;
+      }
+
+      // 既存のインスタンスを停止
+      if (recognitionRef.current) {
+        try { recognitionRef.current.abort(); } catch { /* ignore */ }
+        recognitionRef.current = null;
+      }
+
+      setTranscript("");
+      setErrorMessage(null);
+      updateState("listening");
+
+      const recognition = new SR();
+      recognition.lang = "en-US";
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        updateState("listening");
+      };
+
+      recognition.onresult = (event: SpeechRecognitionEvent) => {
+        try {
+          const result = event.results[event.resultIndex];
+          const text = result?.[0]?.transcript ?? "";
+          setTranscript(text);
+          updateState("done");
+        } catch {
+          updateState("error");
+          setErrorMessage("音声の認識中にエラーが発生しました。もう一度試してください。");
+        }
+      };
+
+      recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
+        try {
+          let message = "音声認識エラーが発生しました。もう一度試してください。";
+          switch (event.error) {
+            case "not-allowed":
+            case "permission-denied":
+              message = "マイクへのアクセスが拒否されました。ブラウザの設定でマイクを許可してください。";
+              break;
+            case "network":
+              // iOSはnetworkエラーを返すことがある。再押しを促す
+              message = "音声認識を開始できませんでした。もう一度ボタンを押してください。";
+              break;
+            case "no-speech":
+              message = "音声が検出されませんでした。もう少し大きな声で話してみてください。";
+              break;
+            case "audio-capture":
+              message = "マイクが検出されませんでした。マイクが接続されているか確認してください。";
+              break;
+            case "aborted":
+              // ユーザーが中断した場合はエラーとして扱わない
+              updateState("idle");
+              return;
+          }
+          setErrorMessage(message);
+          updateState("error");
+        } catch {
+          updateState("error");
+        }
+      };
+
+      recognition.onend = () => {
+        // 録音中のまま終了した場合（空振り）はidleに戻す
+        if (stateRef.current === "listening") {
+          updateState("idle");
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.toLowerCase().includes("not-allowed") || msg.toLowerCase().includes("permission")) {
+        setErrorMessage("マイクへのアクセスが拒否されました。ブラウザの設定でマイクを許可してください。");
+      } else {
+        setErrorMessage("音声認識を開始できませんでした。もう一度試してください。");
+      }
+      updateState("error");
+    }
+  }, [updateState]);
 
   const stopListening = useCallback(() => {
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-      recognitionRef.current = null;
-    }
-    setState("processing");
-  }, []);
+    try {
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+      }
+    } catch { /* ignore */ }
+    updateState("processing");
+  }, [updateState]);
 
   const reset = useCallback(() => {
-    if (recognitionRef.current) {
-      recognitionRef.current.abort();
-      recognitionRef.current = null;
-    }
+    try {
+      if (recognitionRef.current) {
+        recognitionRef.current.abort();
+        recognitionRef.current = null;
+      }
+    } catch { /* ignore */ }
     setTranscript("");
     setErrorMessage(null);
-    setState("idle");
-  }, []);
+    updateState("idle");
+  }, [updateState]);
 
-  return {
-    isSupported,
-    state,
-    transcript,
-    errorMessage,
-    startListening,
-    stopListening,
-    reset,
-  };
+  return { isSupported, state, transcript, errorMessage, startListening, stopListening, reset };
 }
