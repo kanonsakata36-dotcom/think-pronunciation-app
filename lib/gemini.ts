@@ -25,8 +25,78 @@ function getModel(): GenerativeModel {
     throw new Error("GEMINI_API_KEY environment variable is not set");
   }
   const genAI = new GoogleGenerativeAI(apiKey);
-  _model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+  _model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
   return _model;
+}
+
+// Local fallback: Levenshtein-based similarity score when Gemini is unavailable
+function levenshtein(a: string, b: string): number {
+  const m = a.length, n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, (_, i) =>
+    Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
+  );
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = a[i - 1] === b[j - 1]
+        ? dp[i - 1][j - 1]
+        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+    }
+  }
+  return dp[m][n];
+}
+
+function localFallbackFeedback(req: FeedbackRequest): FeedbackResponse {
+  const target = req.targetText.toLowerCase().trim();
+  const recognized = req.recognizedText.toLowerCase().trim();
+
+  if (!recognized) {
+    return {
+      score: 0,
+      feedback: ["音声が認識されませんでした。もう一度はっきりと発音してみてください。"],
+      tips: ["マイクに近づいて、ゆっくり大きな声で話してみましょう。"],
+      overallComment: "もう一度チャレンジしてみよう！",
+      phonemeIssues: req.targetPhonemes,
+    };
+  }
+
+  const dist = levenshtein(target, recognized);
+  const maxLen = Math.max(target.length, recognized.length, 1);
+  const similarity = Math.max(0, 1 - dist / maxLen);
+  const score = Math.round(similarity * 100);
+
+  let overallComment = "";
+  const feedback: string[] = [];
+
+  if (score >= 90) {
+    overallComment = "素晴らしい！ほぼ完璧な発音です！";
+    feedback.push("認識されたテキストが目標にとても近いです。");
+  } else if (score >= 70) {
+    overallComment = "よくできました！もう少しで完璧です。";
+    feedback.push("全体的によく発音できています。細かい音素に注意しましょう。");
+  } else if (score >= 50) {
+    overallComment = "いい感じです！練習を続けましょう。";
+    feedback.push(`認識結果: "${req.recognizedText}" — 目標: "${req.targetText}"`);
+    feedback.push("発音の明瞭さを上げるために、ゆっくり一音一音を意識して練習しましょう。");
+  } else if (score >= 30) {
+    overallComment = "練習あるのみ！一緒に頑張ろう！";
+    feedback.push(`認識結果: "${req.recognizedText}"`);
+    feedback.push("まずはお手本をよく聞いて、音のリズムを掴みましょう。");
+  } else {
+    overallComment = "大丈夫！みんな最初はこんなもの。続けよう！";
+    feedback.push("もう一度お手本を聞いて、ゆっくり真似してみましょう。");
+  }
+
+  const tips = req.targetPhonemes.length > 0
+    ? [`対象の音素 (${req.targetPhonemes.slice(0, 2).join(", ")}) に注意して練習しましょう。`]
+    : ["発音のコツボタンで詳しいヒントを確認してみてください。"];
+
+  return {
+    score,
+    feedback,
+    tips,
+    overallComment,
+    phonemeIssues: score < 70 ? req.targetPhonemes : [],
+  };
 }
 
 export async function generatePronunciationFeedback(
@@ -59,19 +129,22 @@ export async function generatePronunciationFeedback(
 
   logger.debug("Calling Gemini API for feedback");
 
-  const model = getModel();
-  const result = await model.generateContent(prompt);
-  const responseText = result.response.text();
+  try {
+    const model = getModel();
+    const result = await model.generateContent(prompt);
+    const responseText = result.response.text();
 
-  const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) {
-    throw new Error("Failed to parse Gemini response as JSON");
+    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error("Failed to parse Gemini response as JSON");
+    }
+
+    const parsed = JSON.parse(jsonMatch[0]) as FeedbackResponse;
+    parsed.score = Math.max(0, Math.min(100, Math.round(parsed.score)));
+    return parsed;
+  } catch (error) {
+    // Gemini APIが使えない場合はローカルスコアリングにフォールバック
+    logger.debug("Gemini unavailable, using local fallback scoring:", error instanceof Error ? error.message : error);
+    return localFallbackFeedback(req);
   }
-
-  const parsed = JSON.parse(jsonMatch[0]) as FeedbackResponse;
-
-  // Clamp score to valid range
-  parsed.score = Math.max(0, Math.min(100, Math.round(parsed.score)));
-
-  return parsed;
 }
