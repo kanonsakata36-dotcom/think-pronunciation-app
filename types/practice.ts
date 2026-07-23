@@ -32,6 +32,7 @@ export interface FeedbackResult {
   tips: string[];
   overallComment: string;
   phonemeIssues: string[];
+  recognizedText?: string;
 }
 
 export interface PronunciationTip {
@@ -44,6 +45,17 @@ export interface PronunciationTip {
   airflow: string;
   commonMistake: string;
   trick: string;
+}
+
+export type UnitLevel = "beginner" | "intermediate" | "advanced";
+
+export interface Unit {
+  id: string;
+  title: string;
+  description: string;
+  emoji: string;
+  level: UnitLevel;
+  contentIds: string[];
 }
 
 export interface DashboardStats {

@@ -1,32 +1,54 @@
 export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
-import { generatePronunciationFeedback } from "@/lib/gemini";
+import { generatePronunciationFeedback, generateFeedbackFromAudio } from "@/lib/gemini";
 import logger from "@/lib/logger";
 
 interface FeedbackRequestBody {
   targetText: string;
-  recognizedText: string;
   targetPhonemes: string[];
+  // テキストベース（従来）
+  recognizedText?: string;
+  // 音声ベース（新）
+  audioBase64?: string;
+  mimeType?: string;
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body: FeedbackRequestBody = await req.json();
-    const { targetText, recognizedText, targetPhonemes } = body;
+    const { targetText, targetPhonemes, recognizedText, audioBase64, mimeType } = body;
 
-    if (!targetText || recognizedText === undefined) {
+    if (!targetText) {
       return NextResponse.json(
-        { error: "targetText と recognizedText は必須です" },
+        { error: "targetText は必須です" },
         { status: 400 }
       );
     }
 
-    const feedbackResult = await generatePronunciationFeedback({
-      targetText,
-      recognizedText,
-      targetPhonemes: targetPhonemes ?? [],
-    });
+    let feedbackResult;
+
+    if (audioBase64 && mimeType) {
+      // 音声ベースのフィードバック（MediaRecorder）
+      feedbackResult = await generateFeedbackFromAudio({
+        audioBase64,
+        mimeType,
+        targetText,
+        targetPhonemes: targetPhonemes ?? [],
+      });
+    } else if (recognizedText !== undefined) {
+      // テキストベースのフィードバック（従来の Web Speech API）
+      feedbackResult = await generatePronunciationFeedback({
+        targetText,
+        recognizedText,
+        targetPhonemes: targetPhonemes ?? [],
+      });
+    } else {
+      return NextResponse.json(
+        { error: "audioBase64 または recognizedText が必要です" },
+        { status: 400 }
+      );
+    }
 
     return NextResponse.json(feedbackResult);
   } catch (error) {

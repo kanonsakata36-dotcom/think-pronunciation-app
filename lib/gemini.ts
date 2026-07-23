@@ -13,6 +13,14 @@ export interface FeedbackResponse {
   tips: string[];
   overallComment: string;
   phonemeIssues: string[];
+  recognizedText?: string;
+}
+
+export interface AudioFeedbackRequest {
+  audioBase64: string;
+  mimeType: string;
+  targetText: string;
+  targetPhonemes: string[];
 }
 
 // Lazy singleton to avoid module-level initialization errors during build
@@ -97,6 +105,73 @@ function localFallbackFeedback(req: FeedbackRequest): FeedbackResponse {
     overallComment,
     phonemeIssues: score < 70 ? req.targetPhonemes : [],
   };
+}
+
+export async function generateFeedbackFromAudio(
+  req: AudioFeedbackRequest
+): Promise<FeedbackResponse> {
+  const prompt = `あなたは英語発音の専門家です。添付された音声に含まれる英語の発音を評価してください。
+
+目標テキスト: "${req.targetText}"
+対象音素: ${req.targetPhonemes.join(", ")}
+
+まず音声から話された内容を書き起こし、その後、目標テキストとの発音の一致度を評価してください。
+
+以下のJSON形式で評価を返してください（コードブロックなし、純粋なJSONのみ）:
+{
+  "recognizedText": "音声から書き起こしたテキスト",
+  "score": <0-100の整数>,
+  "feedback": ["具体的なフィードバック1", "具体的なフィードバック2"],
+  "tips": ["改善のヒント1", "改善のヒント2"],
+  "overallComment": "全体的なコメント（日本語で励ます内容）",
+  "phonemeIssues": ["問題のある音素1", "問題のある音素2"]
+}
+
+スコア基準:
+- 90-100: ほぼ完璧（ネイティブに近い）
+- 70-89: 良い（意味は伝わる、改善の余地あり）
+- 50-69: 普通（聞き取れるが発音の改善が必要）
+- 30-49: 要練習（発音に大きな問題あり）
+- 0-29: 大幅な練習が必要
+
+音声が無音または関係ない内容の場合はスコアを0にしてください。
+すべて日本語で回答してください。`;
+
+  logger.debug("Calling Gemini API for audio feedback");
+
+  try {
+    const model = getModel();
+    const result = await model.generateContent([
+      {
+        inlineData: {
+          mimeType: req.mimeType,
+          data: req.audioBase64,
+        },
+      },
+      prompt,
+    ]);
+    const responseText = result.response.text();
+    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error("Failed to parse Gemini audio response as JSON");
+    }
+    const parsed = JSON.parse(jsonMatch[0]) as FeedbackResponse;
+    parsed.score = Math.max(0, Math.min(100, Math.round(parsed.score)));
+    return parsed;
+  } catch (error) {
+    logger.debug(
+      "Gemini audio feedback failed:",
+      error instanceof Error ? error.message : error
+    );
+    return {
+      score: 0,
+      feedback: ["音声の評価ができませんでした。もう一度試してください。"],
+      tips: ["マイクに近づいて、はっきりと話してみましょう。"],
+      overallComment: "もう一度チャレンジしてみよう！",
+      phonemeIssues: req.targetPhonemes,
+      recognizedText: "",
+    };
+  }
 }
 
 export async function generatePronunciationFeedback(

@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useState, useEffect, useCallback } from "react";
 import { getPracticeContent } from "@/data/practiceContent";
 import { getTipsForPhonemes } from "@/data/pronunciationTips";
-import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
+import { useAudioRecorder } from "@/hooks/useAudioRecorder";
 import { useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
 import { savePracticeSession } from "@/lib/storage";
 import { RecordButton } from "@/components/practice/RecordButton";
@@ -22,8 +22,8 @@ export default function PracticeSessionPage() {
   const router = useRouter();
   const content = getPracticeContent(id);
 
-  const { state, transcript, errorMessage, startListening, stopListening, reset, isSupported } =
-    useSpeechRecognition();
+  const { state, audioBase64, mimeType, errorMessage, isSupported, startRecording, stopRecording, reset } =
+    useAudioRecorder();
   const { isSpeaking, speak, stop: stopTTS, isSupported: ttsSupported } = useSpeechSynthesis();
   const { toasts, showToast, removeToast } = useToast();
 
@@ -37,12 +37,12 @@ export default function PracticeSessionPage() {
   useEffect(() => { if (!content) router.replace("/practice"); }, [content, router]);
   useEffect(() => { if (errorMessage) showToast(errorMessage, "error"); }, [errorMessage, showToast]);
   useEffect(() => {
-    if (state === "done" && transcript) handleGetFeedback();
+    if (state === "done" && audioBase64) handleGetFeedback();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, transcript]);
+  }, [state, audioBase64]);
 
   const handleGetFeedback = useCallback(async () => {
-    if (!content || !transcript) return;
+    if (!content || !audioBase64) return;
     setIsFetching(true);
     try {
       const res = await fetch("/api/feedback", {
@@ -50,7 +50,8 @@ export default function PracticeSessionPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           targetText: content.text,
-          recognizedText: transcript,
+          audioBase64,
+          mimeType,
           targetPhonemes: content.targetPhonemes,
         }),
       });
@@ -62,7 +63,7 @@ export default function PracticeSessionPage() {
       }
       const result: FeedbackResult = await res.json();
       savePracticeSession({
-        contentId: content.id, targetText: content.text, recognizedText: transcript,
+        contentId: content.id, targetText: content.text, recognizedText: result.recognizedText ?? "",
         score: result.score, feedback: result.feedback, tips: result.tips,
         overallComment: result.overallComment, phonemeIssues: result.phonemeIssues, attemptNumber,
       });
@@ -74,7 +75,7 @@ export default function PracticeSessionPage() {
     } finally {
       setIsFetching(false);
     }
-  }, [content, transcript, attemptNumber, feedback, showToast]);
+  }, [content, audioBase64, mimeType, attemptNumber, feedback, showToast]);
 
   const handleRetry = useCallback(() => {
     setAttemptNumber((n) => n + 1);
@@ -180,8 +181,8 @@ export default function PracticeSessionPage() {
 
             {!isSupported && (
               <div className="rounded-2xl bg-orange-50 border-2 border-orange-200 p-4 text-center">
-                <p className="font-bold text-orange-700">⚠️ Chromeで開いてね</p>
-                <p className="text-sm text-orange-600 mt-1">音声認識にはChromeが必要です</p>
+                <p className="font-bold text-orange-700">⚠️ このブラウザは録音に対応していません</p>
+                <p className="text-sm text-orange-600 mt-1">Chrome または Safari をご利用ください</p>
               </div>
             )}
 
@@ -199,15 +200,7 @@ export default function PracticeSessionPage() {
                   </div>
                 </div>
               ) : (
-                <>
-                  <RecordButton state={state} onStart={startListening} onStop={stopListening} />
-                  {transcript && (
-                    <div className="w-full rounded-2xl bg-gray-50 border-2 border-gray-200 p-4">
-                      <p className="text-xs font-bold text-gray-400 mb-1">認識されたテキスト</p>
-                      <p className="text-base font-semibold text-gray-800">{transcript}</p>
-                    </div>
-                  )}
-                </>
+                <RecordButton state={state} onStart={startRecording} onStop={stopRecording} />
               )}
             </div>
 
@@ -244,6 +237,14 @@ export default function PracticeSessionPage() {
 
               <p className="mt-3 font-bold text-gray-700">{feedback.overallComment}</p>
             </div>
+
+            {/* Recognized text */}
+            {feedback.recognizedText && (
+              <div className="w-full rounded-2xl bg-gray-50 border-2 border-gray-200 p-4">
+                <p className="text-xs font-bold text-gray-400 mb-1">AIが聞き取ったテキスト</p>
+                <p className="text-base font-semibold text-gray-800">{feedback.recognizedText}</p>
+              </div>
+            )}
 
             {/* Feedback details */}
             {(feedback.feedback.length > 0 || feedback.tips.length > 0) && (

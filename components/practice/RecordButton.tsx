@@ -1,20 +1,20 @@
 "use client";
 
-import { RecognitionState } from "@/hooks/useSpeechRecognition";
+import { AudioRecorderState } from "@/hooks/useAudioRecorder";
 
 interface RecordButtonProps {
-  state: RecognitionState;
+  state: AudioRecorderState;
   onStart: () => void;
   onStop: () => void;
 }
 
 export function RecordButton({ state, onStart, onStop }: RecordButtonProps) {
-  const isListening = state === "listening";
+  const isRecording = state === "recording";
   const isProcessing = state === "processing";
   const isDisabled = isProcessing;
 
   const handleClick = () => {
-    if (isListening) {
+    if (isRecording) {
       onStop();
     } else if (!isDisabled) {
       onStart();
@@ -25,7 +25,7 @@ export function RecordButton({ state, onStart, onStop }: RecordButtonProps) {
     <div className="flex flex-col items-center gap-4">
       <div className="relative flex items-center justify-center">
         {/* Pulse rings when recording */}
-        {isListening && (
+        {isRecording && (
           <>
             <span className="absolute inline-flex h-32 w-32 animate-ping rounded-full bg-red-400 opacity-30" />
             <span className="absolute inline-flex h-28 w-28 animate-ping rounded-full bg-red-400 opacity-20 animation-delay-150" />
@@ -35,9 +35,9 @@ export function RecordButton({ state, onStart, onStop }: RecordButtonProps) {
         <button
           onClick={handleClick}
           disabled={isDisabled}
-          aria-label={isListening ? "録音を停止" : "録音を開始"}
+          aria-label={isRecording ? "録音を停止" : "録音を開始"}
           className={`relative z-10 flex h-24 w-24 items-center justify-center rounded-full shadow-xl transition-all duration-200 active:scale-95 ${
-            isListening
+            isRecording
               ? "bg-red-500 text-white ring-4 ring-red-300"
               : isProcessing
               ? "bg-gray-300 text-gray-500 cursor-not-allowed"
@@ -46,7 +46,7 @@ export function RecordButton({ state, onStart, onStop }: RecordButtonProps) {
         >
           {isProcessing ? (
             <span className="h-8 w-8 animate-spin rounded-full border-4 border-gray-400 border-t-transparent" />
-          ) : isListening ? (
+          ) : isRecording ? (
             <span className="h-8 w-8 rounded bg-white" />
           ) : (
             <MicIcon />
@@ -55,10 +55,10 @@ export function RecordButton({ state, onStart, onStop }: RecordButtonProps) {
       </div>
 
       <p className="text-sm font-medium text-gray-500">
-        {isListening
+        {isRecording
           ? "話してください… (タップで停止)"
           : isProcessing
-          ? "認識中..."
+          ? "処理中..."
           : "タップして録音"}
       </p>
     </div>
