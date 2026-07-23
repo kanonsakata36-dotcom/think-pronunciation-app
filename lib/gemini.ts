@@ -323,11 +323,14 @@ export async function generateFeedbackFromAudio(
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     logger.error("generateFeedbackFromAudio failed:", msg);
-    // エラー内容をフィードバックに含めてデバッグしやすくする
+    // 429 / quota エラーは呼び出し元（API route）に伝播させる
+    if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
+      throw error;
+    }
     return {
       score: 0,
       feedback: ["採点サーバーでエラーが発生しました。もう一度試してください。"],
-      tips: [`エラー詳細: ${msg.slice(0, 100)}`],
+      tips: ["しばらく時間をおいてから再試行してください。"],
       overallComment: "もう一度チャレンジしてみよう！",
       phonemeIssues: req.targetPhonemes,
       recognizedText: "",
