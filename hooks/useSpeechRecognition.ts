@@ -52,6 +52,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
   const [transcript, setTranscript] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const retryCountRef = useRef(0);
 
   useEffect(() => {
     const SpeechRecognition =
@@ -59,7 +60,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
     setIsSupported(!!SpeechRecognition);
   }, []);
 
-  const startListening = useCallback(() => {
+  const startListeningInternal = useCallback((isRetry = false) => {
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -71,8 +72,11 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
       return;
     }
 
-    setTranscript("");
-    setErrorMessage(null);
+    if (!isRetry) {
+      setTranscript("");
+      setErrorMessage(null);
+      retryCountRef.current = 0;
+    }
     setState("listening");
 
     const recognition = new SpeechRecognition();
@@ -87,6 +91,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
 
     recognition.onresult = (event: SpeechRecognitionEvent) => {
       setState("processing");
+      retryCountRef.current = 0;
       const result = event.results[event.resultIndex];
       if (result) {
         const text = result[0]?.transcript ?? "";
@@ -96,32 +101,45 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
     };
 
     recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-      let message = "音声認識エラーが発生しました。";
+      if (event.error === "network" && retryCountRef.current < 2) {
+        // iOSのnetworkエラーは自動リトライ（最大2回）
+        retryCountRef.current += 1;
+        recognitionRef.current = null;
+        setTimeout(() => startListeningInternal(true), 500);
+        return;
+      }
+
+      let message = "音声認識エラーが発生しました。もう一度試してください。";
       if (event.error === "not-allowed" || event.error === "permission-denied") {
-        message =
-          "マイクへのアクセスが拒否されました。ブラウザの設定でマイクを許可してください。";
+        message = "マイクへのアクセスが拒否されました。ブラウザの設定でマイクを許可してください。";
       } else if (event.error === "network") {
-        message =
-          "ネットワークエラーが発生しました。インターネット接続を確認してください。";
+        message = "音声認識を開始できませんでした。ボタンをもう一度押してください。";
       } else if (event.error === "no-speech") {
-        message = "音声が検出されませんでした。もう一度試してください。";
+        message = "音声が検出されませんでした。もう少し大きな声で話してみてください。";
       } else if (event.error === "audio-capture") {
-        message =
-          "マイクが検出されませんでした。マイクが接続されているか確認してください。";
+        message = "マイクが検出されませんでした。マイクが接続されているか確認してください。";
       }
       setErrorMessage(message);
       setState("error");
     };
 
     recognition.onend = () => {
-      if (state === "listening") {
-        setState("idle");
-      }
+      setState((prev) => (prev === "listening" ? "idle" : prev));
     };
 
     recognitionRef.current = recognition;
-    recognition.start();
-  }, [state]);
+    try {
+      recognition.start();
+    } catch {
+      setErrorMessage("音声認識を開始できませんでした。もう一度試してください。");
+      setState("error");
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const startListening = useCallback(() => {
+    startListeningInternal(false);
+  }, [startListeningInternal]);
 
   const stopListening = useCallback(() => {
     if (recognitionRef.current) {
