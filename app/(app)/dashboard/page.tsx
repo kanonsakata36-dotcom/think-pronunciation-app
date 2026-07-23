@@ -2,93 +2,92 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Card } from "@/components/ui/Card";
-import { Logo } from "@/components/layout/Logo";
 import { getDashboardStats } from "@/lib/storage";
 import { getPracticeContent } from "@/data/practiceContent";
+import { Logo } from "@/components/layout/Logo";
+import { MascotBear } from "@/components/layout/MascotBear";
 import type { DashboardStats } from "@/types/practice";
 
 export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
 
-  useEffect(() => {
-    setStats(getDashboardStats());
-  }, []);
+  useEffect(() => { setStats(getDashboardStats()); }, []);
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-white">
       {/* Header */}
-      <div
-        className="bg-brand-navy px-4 pb-8 pt-4"
-        style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
-      >
+      <div className="px-4 pt-4" style={{ paddingTop: "calc(env(safe-area-inset-top,0px) + 16px)" }}>
         <div className="flex items-center justify-between">
-          <Logo />
+          <Logo size="sm" />
+          {stats && (
+            <div className="flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-1.5">
+              <span className="text-lg">🔥</span>
+              <span className="text-sm font-black text-orange-500">{stats.streakDays}日</span>
+            </div>
+          )}
         </div>
-        <h1 className="mt-3 text-2xl font-bold text-white">ダッシュボード</h1>
-        <p className="mt-1 text-sm text-cyan-200">あなたの練習記録</p>
       </div>
 
-      <div className="px-4 -mt-4">
+      <div className="px-4 pt-4 max-w-lg mx-auto">
+        {/* Bear greeting */}
+        <div className="flex items-end gap-3 mb-6">
+          <MascotBear mood="wave" size={90} />
+          <div className="mb-4 rounded-2xl rounded-bl-none bg-brand-bear-bg px-4 py-3 flex-1">
+            <p className="font-bold text-brand-navy text-sm">
+              {stats?.totalSessions === 0
+                ? "はじめまして！一緒に練習しよう！"
+                : `今日も練習、えらい！\n${stats?.streakDays ?? 0}日連続中だよ！`}
+            </p>
+          </div>
+        </div>
+
+        {/* Stats */}
         {stats === null ? (
-          <div className="grid grid-cols-2 gap-3">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-24 animate-pulse rounded-3xl bg-gray-200" />
-            ))}
+          <div className="grid grid-cols-3 gap-3">
+            {[1,2,3].map(i => <div key={i} className="h-20 animate-pulse rounded-2xl bg-gray-100" />)}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3">
-            <StatCard label="総練習回数" value={stats.totalSessions} unit="回" emoji="📚" />
-            <StatCard label="平均スコア" value={stats.averageScore} unit="点" emoji="📊" />
-            <StatCard label="最高スコア" value={stats.bestScore} unit="点" emoji="🏆" />
-            <StatCard label="連続練習" value={stats.streakDays} unit="日" emoji="🔥" />
+          <div className="grid grid-cols-3 gap-3 mb-6">
+            <StatCard emoji="📚" value={stats.totalSessions} unit="回" label="合計" color="bg-blue-50 text-blue-700" />
+            <StatCard emoji="⭐" value={stats.averageScore} unit="点" label="平均" color="bg-yellow-50 text-yellow-700" />
+            <StatCard emoji="🏆" value={stats.bestScore} unit="点" label="最高" color="bg-green-50 text-brand-green" />
           </div>
         )}
 
-        {/* Practice CTA */}
-        <Link href="/practice" className="block mt-4">
-          <div className="flex items-center justify-between rounded-3xl bg-brand-cyan px-6 py-5 shadow-lg text-white">
-            <div>
-              <p className="text-sm font-medium text-cyan-100">今日も練習しよう</p>
-              <p className="text-xl font-bold">発音練習を始める →</p>
-            </div>
-            <span className="text-4xl">🎤</span>
+        {/* Start practice CTA */}
+        <Link href="/practice" className="btn-press block w-full mb-6">
+          <div className="rounded-2xl bg-brand-green py-4 text-center shadow-[0_4px_0_#46A302]">
+            <p className="text-xl font-black text-white">練習する 🎤</p>
           </div>
         </Link>
 
-        {/* Recent sessions */}
+        {/* Recent history */}
         {stats && stats.recentSessions.length > 0 && (
-          <div className="mt-6">
-            <h2 className="mb-3 text-base font-bold text-gray-700">最近の練習履歴</h2>
+          <div>
+            <h2 className="text-base font-black text-gray-800 mb-3">最近の練習</h2>
             <div className="flex flex-col gap-2">
               {stats.recentSessions.slice(0, 5).map((session, i) => {
                 const content = getPracticeContent(session.contentId);
                 return (
-                  <Card key={session._id ?? i} className="p-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex-1 min-w-0">
-                        <p className="truncate text-sm font-medium text-gray-800">
-                          {session.targetText}
-                        </p>
-                        <p className="text-xs text-gray-400 mt-0.5">
-                          {content?.category ?? ""} ·{" "}
-                          {new Date(session.createdAt).toLocaleDateString("ja-JP")}
-                        </p>
-                      </div>
-                      <ScoreBadge score={session.score} />
+                  <div key={session._id ?? i}
+                    className="flex items-center gap-3 rounded-2xl border-2 border-gray-100 bg-white p-3">
+                    <ScoreCircle score={session.score} />
+                    <div className="flex-1 min-w-0">
+                      <p className="truncate text-sm font-bold text-gray-800">{session.targetText}</p>
+                      <p className="text-xs text-gray-400">
+                        {content?.category} · {new Date(session.createdAt).toLocaleDateString("ja-JP")}
+                      </p>
                     </div>
-                  </Card>
+                  </div>
                 );
               })}
             </div>
           </div>
         )}
 
-        {stats && stats.totalSessions === 0 && (
-          <div className="mt-8 text-center">
-            <p className="text-4xl mb-3">🎯</p>
-            <p className="text-gray-500 font-medium">まだ練習履歴がありません</p>
-            <p className="text-sm text-gray-400 mt-1">上のボタンから最初の練習を始めましょう！</p>
+        {stats?.totalSessions === 0 && (
+          <div className="text-center py-8">
+            <p className="text-gray-400 text-sm">まだ練習記録がないよ。<br />上のボタンで始めよう！</p>
           </div>
         )}
       </div>
@@ -96,28 +95,23 @@ export default function DashboardPage() {
   );
 }
 
-function StatCard({ label, value, unit, emoji }: { label: string; value: number; unit: string; emoji: string }) {
+function StatCard({ emoji, value, unit, label, color }: {
+  emoji: string; value: number; unit: string; label: string; color: string;
+}) {
   return (
-    <Card className="flex flex-col gap-1">
-      <span className="text-xl">{emoji}</span>
-      <div className="flex items-baseline gap-1">
-        <span className="text-2xl font-black text-brand-navy">{value}</span>
-        <span className="text-xs text-gray-400">{unit}</span>
-      </div>
-      <span className="text-xs font-medium text-gray-500">{label}</span>
-    </Card>
+    <div className={`rounded-2xl ${color} p-3 text-center`}>
+      <p className="text-xl">{emoji}</p>
+      <p className="text-2xl font-black">{value}<span className="text-xs font-bold ml-0.5">{unit}</span></p>
+      <p className="text-xs font-semibold opacity-70">{label}</p>
+    </div>
   );
 }
 
-function ScoreBadge({ score }: { score: number }) {
-  const color =
-    score >= 90 ? "bg-green-100 text-green-700" :
-    score >= 70 ? "bg-blue-100 text-blue-700" :
-    score >= 50 ? "bg-amber-100 text-amber-700" :
-    "bg-red-100 text-red-600";
+function ScoreCircle({ score }: { score: number }) {
+  const color = score >= 70 ? "bg-brand-green text-white" : score >= 50 ? "bg-orange-400 text-white" : "bg-red-400 text-white";
   return (
-    <span className={`ml-3 shrink-0 rounded-full px-3 py-1 text-sm font-bold ${color}`}>
-      {score}点
-    </span>
+    <div className={`h-10 w-10 shrink-0 rounded-full flex items-center justify-center text-xs font-black ${color}`}>
+      {score}
+    </div>
   );
 }

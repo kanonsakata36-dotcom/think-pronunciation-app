@@ -12,11 +12,11 @@ html {
 }
 
 body {
-  background-color: #f3f4f6;
+  background-color: #ffffff;
   overscroll-behavior: none;
+  color: #1C1C1E;
 }
 
-/* Safe area utilities */
 .pt-safe {
   padding-top: env(safe-area-inset-top, 0px);
 }
@@ -29,29 +29,21 @@ body {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 72px);
 }
 
-/* Slide up animation for modal */
 @keyframes slide-up {
-  from {
-    transform: translateY(100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
+  from { transform: translateY(100%); opacity: 0; }
+  to   { transform: translateY(0);    opacity: 1; }
+}
+.animate-slide-up { animation: slide-up 0.35s ease-out; }
+
+/* Duolingo-style button press */
+.btn-press {
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+.btn-press:active {
+  transform: translateY(3px);
+  box-shadow: none !important;
 }
 
-.animate-slide-up {
-  animation: slide-up 0.3s ease-out;
-}
+::-webkit-scrollbar { width: 0px; }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 0px;
-}
-
-/* Prevent text selection on interactive elements */
-button, a {
-  -webkit-user-select: none;
-  user-select: none;
-}
+button, a { -webkit-user-select: none; user-select: none; }

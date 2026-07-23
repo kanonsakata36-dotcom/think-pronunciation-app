@@ -3,62 +3,53 @@ import Image from "next/image";
 
 export default function LandingPage() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-between bg-gradient-to-br from-brand-navy via-brand-navy-light to-brand-cyan px-4 py-8 text-white pt-safe">
-      {/* Hero section */}
-      <div className="flex flex-1 flex-col items-center justify-center gap-8 text-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="rounded-3xl bg-white px-6 py-4 shadow-xl">
-            <Image
-              src="/logo.png"
-              alt="THiNK"
-              width={180}
-              height={72}
-              style={{ height: 72, width: "auto", objectFit: "contain" }}
-              priority
-            />
-          </div>
-          <p className="text-lg font-medium text-cyan-200">
-            英語発音矯正アプリ
+    <main className="flex min-h-screen flex-col items-center bg-white px-5 pt-safe">
+      {/* Logo top-left */}
+      <div className="w-full pt-4 pb-2">
+        <Image src="/logo.png" alt="THiNK" width={100} height={40}
+          style={{ height: 40, width: "auto" }} priority />
+      </div>
+
+      {/* Bear hero */}
+      <div className="flex flex-1 flex-col items-center justify-center gap-6 py-6 w-full max-w-sm">
+        <div className="animate-float">
+          <Image src="/bear.png" alt="クマ先生" width={220} height={220}
+            style={{ width: 220, height: "auto" }} priority />
+        </div>
+
+        <div className="text-center">
+          <h1 className="text-3xl font-black text-brand-navy leading-tight">
+            英語の発音を<br />楽しく練習しよう！
+          </h1>
+          <p className="mt-3 text-base text-gray-500">
+            AIがあなたの発音を分析して<br />日本語でやさしく教えてくれるよ
           </p>
         </div>
 
-        <div className="max-w-xs">
-          <p className="text-center text-base leading-relaxed text-white/80">
-            AIが発音を分析し、日本語で分かりやすくフィードバック。
-            <br />
-            毎日の練習で本物の英語発音を身につけよう。
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 w-full max-w-sm">
-          <FeatureItem emoji="🤖" text="Gemini AIによる発音分析" />
-          <FeatureItem emoji="🎯" text="日本人が苦手な音素を重点練習" />
-          <FeatureItem emoji="📊" text="スコアで成長を可視化" />
-          <FeatureItem emoji="🆓" text="完全無料で使える" />
+        {/* Feature pills */}
+        <div className="flex flex-wrap justify-center gap-2">
+          {["🎤 音声認識", "🤖 AIフィードバック", "🆓 完全無料"].map((f) => (
+            <span key={f} className="rounded-full bg-brand-bear-bg px-3 py-1.5 text-sm font-semibold text-brand-navy">
+              {f}
+            </span>
+          ))}
         </div>
       </div>
 
-      {/* CTA */}
-      <div className="w-full max-w-sm">
-        <Link
-          href="/practice"
-          className="flex w-full items-center justify-center gap-3 rounded-2xl bg-white py-4 text-base font-bold text-brand-navy shadow-xl transition-all hover:bg-gray-50 active:scale-95 min-h-[56px]"
-        >
-          今すぐ練習を始める →
+      {/* CTA buttons */}
+      <div className="w-full max-w-sm pb-10 flex flex-col gap-3">
+        <Link href="/practice"
+          className="btn-press flex w-full items-center justify-center rounded-2xl bg-brand-green py-4 text-lg font-black text-white shadow-[0_4px_0_#46A302] min-h-[56px]">
+          はじめる
         </Link>
-        <p className="mt-4 text-center text-xs text-white/50">
-          登録不要・完全無料
+        <Link href="/dashboard"
+          className="flex w-full items-center justify-center rounded-2xl border-2 border-gray-200 py-4 text-base font-bold text-gray-600 min-h-[56px]">
+          練習記録を見る
+        </Link>
+        <p className="text-center text-xs text-gray-400 mt-1">
+          登録不要・ログイン不要
         </p>
       </div>
     </main>
-  );
-}
-
-function FeatureItem({ emoji, text }: { emoji: string; text: string }) {
-  return (
-    <div className="flex items-center gap-3 rounded-2xl bg-white/10 px-4 py-3 backdrop-blur-sm">
-      <span className="text-xl">{emoji}</span>
-      <p className="text-sm font-medium">{text}</p>
-    </div>
   );
 }

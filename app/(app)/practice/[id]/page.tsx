@@ -8,19 +8,14 @@ import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
 import { savePracticeSession } from "@/lib/storage";
 import { RecordButton } from "@/components/practice/RecordButton";
-import { AudioPlayer } from "@/components/practice/AudioPlayer";
-import { FeedbackCard } from "@/components/practice/FeedbackCard";
-import { ScoreDisplay } from "@/components/practice/ScoreDisplay";
-import { ScoreDelta } from "@/components/practice/ScoreDelta";
-import { RetryBanner } from "@/components/practice/RetryBanner";
 import { PronunciationTipModal } from "@/components/practice/PronunciationTipModal";
-import { Button } from "@/components/ui/Button";
+import { MascotBear } from "@/components/layout/MascotBear";
+import { Logo } from "@/components/layout/Logo";
 import { Toast, useToast } from "@/components/ui/Toast";
 import { AdBanner } from "@/components/ads/AdBanner";
-import { Logo } from "@/components/layout/Logo";
 import type { FeedbackResult } from "@/types/practice";
 
-type SessionStep = "ready" | "recorded" | "feedback";
+type Step = "listen" | "record" | "result";
 
 export default function PracticeSessionPage() {
   const { id } = useParams<{ id: string }>();
@@ -29,26 +24,21 @@ export default function PracticeSessionPage() {
 
   const { state, transcript, errorMessage, startListening, stopListening, reset, isSupported } =
     useSpeechRecognition();
-  const { isSpeaking, speak, stop, isSupported: ttsSupported } = useSpeechSynthesis();
+  const { isSpeaking, speak, stop: stopTTS, isSupported: ttsSupported } = useSpeechSynthesis();
   const { toasts, showToast, removeToast } = useToast();
 
-  const [step, setStep] = useState<SessionStep>("ready");
+  const [step, setStep] = useState<Step>("listen");
   const [feedback, setFeedback] = useState<FeedbackResult | null>(null);
   const [isFetching, setIsFetching] = useState(false);
   const [showTipsModal, setShowTipsModal] = useState(false);
   const [attemptNumber, setAttemptNumber] = useState(1);
   const [previousScore, setPreviousScore] = useState<number | null>(null);
 
+  useEffect(() => { if (!content) router.replace("/practice"); }, [content, router]);
+  useEffect(() => { if (errorMessage) showToast(errorMessage, "error"); }, [errorMessage, showToast]);
   useEffect(() => {
-    if (!content) router.replace("/practice");
-  }, [content, router]);
-
-  useEffect(() => {
-    if (errorMessage) showToast(errorMessage, "error");
-  }, [errorMessage, showToast]);
-
-  useEffect(() => {
-    if (state === "done" && transcript) setStep("recorded");
+    if (state === "done" && transcript) handleGetFeedback();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, transcript]);
 
   const handleGetFeedback = useCallback(async () => {
@@ -64,34 +54,21 @@ export default function PracticeSessionPage() {
           targetPhonemes: content.targetPhonemes,
         }),
       });
-
       if (!res.ok) {
-        const errorData = await res.json() as { error?: string };
-        showToast(
-          errorData.error ?? "フィードバックの取得に失敗しました。",
-          res.status === 429 ? "warning" : "error"
-        );
+        let msg = "フィードバックの取得に失敗しました。";
+        try { const d = await res.json() as { error?: string }; msg = d.error ?? msg; } catch { /* non-JSON */ }
+        showToast(msg, res.status === 429 ? "warning" : "error");
         return;
       }
-
       const result: FeedbackResult = await res.json();
-
-      // Save to localStorage
       savePracticeSession({
-        contentId: content.id,
-        targetText: content.text,
-        recognizedText: transcript,
-        score: result.score,
-        feedback: result.feedback,
-        tips: result.tips,
-        overallComment: result.overallComment,
-        phonemeIssues: result.phonemeIssues,
-        attemptNumber,
+        contentId: content.id, targetText: content.text, recognizedText: transcript,
+        score: result.score, feedback: result.feedback, tips: result.tips,
+        overallComment: result.overallComment, phonemeIssues: result.phonemeIssues, attemptNumber,
       });
-
       if (feedback?.score !== undefined) setPreviousScore(feedback.score);
       setFeedback(result);
-      setStep("feedback");
+      setStep("result");
     } catch {
       showToast("ネットワークエラーが発生しました。接続を確認してください。", "error");
     } finally {
@@ -102,144 +79,208 @@ export default function PracticeSessionPage() {
   const handleRetry = useCallback(() => {
     setAttemptNumber((n) => n + 1);
     reset();
-    setStep("ready");
+    setStep("listen");
     setFeedback(null);
-    setPreviousScore(null);
     setShowTipsModal(false);
   }, [reset]);
 
   if (!content) return null;
 
-  const pronunciationTips = getTipsForPhonemes(
-    feedback?.phonemeIssues ?? content.targetPhonemes
-  );
-  const isRetry = attemptNumber > 1;
+  const bearMood = feedback
+    ? feedback.score >= 70 ? "celebrate" : feedback.score >= 40 ? "encourage" : "teach"
+    : "wave";
+
+  const pronunciationTips = getTipsForPhonemes(feedback?.phonemeIssues ?? content.targetPhonemes);
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {toasts.map((toast) => (
-        <Toast key={toast.id} message={toast.message} type={toast.type} onClose={() => removeToast(toast.id)} />
+    <div className="min-h-screen bg-white flex flex-col">
+      {toasts.map((t) => (
+        <Toast key={t.id} message={t.message} type={t.type} onClose={() => removeToast(t.id)} />
       ))}
-
       {showTipsModal && pronunciationTips.length > 0 && (
-        <PronunciationTipModal
-          tips={pronunciationTips}
-          onClose={() => setShowTipsModal(false)}
-          onRetry={handleRetry}
-        />
+        <PronunciationTipModal tips={pronunciationTips} onClose={() => setShowTipsModal(false)} onRetry={handleRetry} />
       )}
 
       {/* Header */}
-      <div
-        className="bg-brand-navy px-4 pb-6 pt-4"
-        style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
-      >
-        <div className="flex items-center gap-3">
-          <Logo size="sm" />
-          <button
-            onClick={() => router.back()}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white min-h-[44px] min-w-[44px]"
-            aria-label="戻る"
-          >
-            ←
-          </button>
-          <div>
-            <p className="text-xs text-cyan-200">
-              {content.type === "phrase" ? "フレーズ" : "文章"} · {content.category}
-              {isRetry && <span className="ml-2 font-semibold">{attemptNumber}回目の挑戦</span>}
-            </p>
-            <h1 className="text-lg font-bold text-white">発音練習</h1>
-          </div>
-        </div>
-      </div>
-
-      <div className="px-4 pt-4 flex flex-col gap-4">
-        {/* Target text */}
-        <div className="rounded-3xl bg-white p-6 shadow-md">
-          <p className="mb-1 text-xs font-semibold text-gray-400 uppercase tracking-wide">目標テキスト</p>
-          <p className="text-2xl font-bold text-brand-navy leading-snug">{content.text}</p>
-          <p className="mt-3 text-sm text-gray-500 leading-relaxed">💡 {content.japaneseTip}</p>
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {content.targetPhonemes.map((p) => (
-              <span key={p} className="rounded-full bg-brand-cyan/10 px-3 py-1 text-xs font-bold text-brand-cyan">{p}</span>
+      <div className="flex items-center gap-3 px-4 pt-4 pb-3 border-b border-gray-100"
+        style={{ paddingTop: "calc(env(safe-area-inset-top,0px) + 16px)" }}>
+        <button onClick={() => router.back()}
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-600 min-h-[44px] min-w-[44px] text-lg font-bold">
+          ×
+        </button>
+        <Logo size="sm" />
+        <div className="flex-1 ml-1">
+          {/* Progress dots */}
+          <div className="flex gap-1">
+            {(["listen","record","result"] as Step[]).map((s) => (
+              <div key={s} className={`h-2 flex-1 rounded-full transition-colors ${
+                s === step ? "bg-brand-green" :
+                (step === "record" && s === "listen") || step === "result" ? "bg-brand-green" : "bg-gray-200"
+              }`} />
             ))}
           </div>
         </div>
+        {attemptNumber > 1 && (
+          <span className="text-xs font-bold text-orange-500 bg-orange-50 rounded-full px-2 py-1">
+            {attemptNumber}回目
+          </span>
+        )}
+      </div>
 
-        {/* TTS */}
-        <div className="flex justify-center">
-          <AudioPlayer text={content.text} isSpeaking={isSpeaking} isSupported={ttsSupported} onPlay={speak} onStop={stop} />
-        </div>
+      <div className="flex-1 flex flex-col px-4 pt-4 gap-4 max-w-lg mx-auto w-full">
 
-        {!isSupported && (
-          <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3 text-center">
-            <p className="text-sm text-amber-700">
-              ⚠️ 音声認識はこのブラウザでは使用できません。Chrome または Safari をご利用ください。
-            </p>
-          </div>
+        {/* === STEP: LISTEN === */}
+        {step === "listen" && (
+          <>
+            {/* Target text */}
+            <div className="rounded-3xl bg-brand-bear-bg p-6 text-center">
+              <p className="text-xs font-bold text-brand-navy/60 uppercase tracking-widest mb-2">目標フレーズ</p>
+              <p className="text-3xl font-black text-brand-navy leading-snug">{content.text}</p>
+              <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+                {content.targetPhonemes.map((p) => (
+                  <span key={p} className="rounded-full bg-white/70 px-3 py-1 text-xs font-bold text-brand-navy">{p}</span>
+                ))}
+              </div>
+            </div>
+
+            {/* Tip */}
+            <div className="flex items-start gap-3 rounded-2xl bg-gray-50 p-4">
+              <span className="text-xl">💡</span>
+              <p className="text-sm text-gray-600 leading-relaxed">{content.japaneseTip}</p>
+            </div>
+
+            {/* TTS button */}
+            <div className="flex-1 flex flex-col items-center justify-center gap-4 py-4">
+              <MascotBear mood="wave" size={120} animate />
+              {ttsSupported && (
+                <button
+                  onClick={() => isSpeaking ? stopTTS() : speak(content.text)}
+                  className={`btn-press flex items-center gap-3 rounded-2xl px-8 py-4 text-lg font-black min-h-[56px] shadow-[0_4px_0_rgba(0,0,0,0.15)] ${
+                    isSpeaking ? "bg-brand-cyan text-white" : "bg-white border-2 border-brand-cyan text-brand-cyan"
+                  }`}>
+                  {isSpeaking ? "⏹ 再生中..." : "🔊 お手本を聞く"}
+                </button>
+              )}
+            </div>
+
+            {/* Next button */}
+            <button onClick={() => setStep("record")}
+              className="btn-press w-full rounded-2xl bg-brand-green py-4 text-xl font-black text-white shadow-[0_4px_0_#46A302] min-h-[60px] mb-2">
+              録音する →
+            </button>
+          </>
         )}
 
-        {/* Recording */}
-        {isSupported && (
-          <div className="rounded-3xl bg-white p-6 shadow-md flex flex-col items-center gap-4">
-            <RecordButton state={state} onStart={startListening} onStop={stopListening} />
-            {(transcript || state === "listening") && (
-              <div className="w-full rounded-2xl bg-gray-50 p-4">
-                <p className="text-xs font-semibold text-gray-400 mb-1">認識されたテキスト</p>
-                <p className="text-base text-gray-800 min-h-[24px]">
-                  {state === "listening"
-                    ? <span className="text-gray-400 italic">聞いています…</span>
-                    : transcript}
-                </p>
+        {/* === STEP: RECORD === */}
+        {step === "record" && (
+          <>
+            <div className="rounded-3xl bg-brand-bear-bg p-5 text-center">
+              <p className="text-xl font-black text-brand-navy">{content.text}</p>
+            </div>
+
+            {!isSupported && (
+              <div className="rounded-2xl bg-orange-50 border-2 border-orange-200 p-4 text-center">
+                <p className="font-bold text-orange-700">⚠️ Chromeで開いてね</p>
+                <p className="text-sm text-orange-600 mt-1">音声認識にはChromeが必要です</p>
               </div>
             )}
-          </div>
+
+            {/* Recording area */}
+            <div className="flex-1 flex flex-col items-center justify-center gap-6 py-4">
+              {isFetching ? (
+                <div className="flex flex-col items-center gap-4">
+                  <MascotBear mood="wave" size={120} animate />
+                  <p className="font-bold text-gray-600">採点中…</p>
+                  <div className="flex gap-1">
+                    {[0,1,2].map(i => (
+                      <div key={i} className="h-3 w-3 rounded-full bg-brand-green animate-bounce"
+                        style={{ animationDelay: `${i * 0.15}s` }} />
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <RecordButton state={state} onStart={startListening} onStop={stopListening} />
+                  {transcript && (
+                    <div className="w-full rounded-2xl bg-gray-50 border-2 border-gray-200 p-4">
+                      <p className="text-xs font-bold text-gray-400 mb-1">認識されたテキスト</p>
+                      <p className="text-base font-semibold text-gray-800">{transcript}</p>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <button onClick={() => setStep("listen")}
+              className="w-full rounded-2xl border-2 border-gray-200 py-3 text-sm font-bold text-gray-500 min-h-[44px] mb-2">
+              ← お手本を聞き直す
+            </button>
+          </>
         )}
 
-        {step === "recorded" && transcript && (
-          <Button onClick={handleGetFeedback} isLoading={isFetching} size="lg" className="w-full">
-            採点する ✨
-          </Button>
-        )}
+        {/* === STEP: RESULT === */}
+        {step === "result" && feedback && (
+          <>
+            {/* Bear reaction + score */}
+            <div className={`rounded-3xl p-6 text-center ${
+              feedback.score >= 70 ? "bg-green-50" : feedback.score >= 40 ? "bg-orange-50" : "bg-blue-50"
+            }`}>
+              <MascotBear mood={bearMood} size={130} animate className="mx-auto" />
 
-        {step === "feedback" && feedback && (
-          <div className="flex flex-col gap-4">
-            {/* Score */}
-            <div className="rounded-3xl bg-white p-6 shadow-md">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-base font-bold text-gray-700">スコア</h2>
-                {isRetry && previousScore !== null && (
-                  <ScoreDelta previousScore={previousScore} currentScore={feedback.score} />
+              <div className="mt-4">
+                <div className={`inline-flex items-baseline gap-1 text-5xl font-black ${
+                  feedback.score >= 70 ? "text-brand-green" : feedback.score >= 40 ? "text-orange-500" : "text-red-400"
+                }`}>
+                  {feedback.score}
+                  <span className="text-xl font-bold text-gray-500">/ 100</span>
+                </div>
+                {previousScore !== null && (
+                  <div className={`mt-1 text-sm font-black ${feedback.score > previousScore ? "text-brand-green" : "text-red-400"}`}>
+                    {feedback.score > previousScore ? `↑ +${feedback.score - previousScore}点` :
+                     feedback.score < previousScore ? `↓ ${feedback.score - previousScore}点` : "→ 変化なし"}
+                  </div>
                 )}
               </div>
-              <ScoreDisplay score={feedback.score} />
+
+              <p className="mt-3 font-bold text-gray-700">{feedback.overallComment}</p>
             </div>
 
-            {/* Ad between score and feedback */}
+            {/* Feedback details */}
+            {(feedback.feedback.length > 0 || feedback.tips.length > 0) && (
+              <div className="rounded-2xl border-2 border-gray-100 p-4 flex flex-col gap-3">
+                {feedback.feedback.map((f, i) => (
+                  <div key={i} className="flex items-start gap-2 text-sm text-gray-700">
+                    <span className="mt-0.5 text-brand-cyan font-bold">•</span>{f}
+                  </div>
+                ))}
+                {feedback.tips.map((t, i) => (
+                  <div key={i} className="flex items-start gap-2 text-sm text-gray-700">
+                    <span className="mt-0.5">💡</span>{t}
+                  </div>
+                ))}
+              </div>
+            )}
+
             <AdBanner slot="practice-result" />
 
-            {/* AI Feedback */}
-            <div className="rounded-3xl bg-white p-6 shadow-md">
-              <h2 className="mb-4 text-base font-bold text-gray-700">AIフィードバック</h2>
-              <FeedbackCard feedback={feedback} />
-            </div>
-
-            <RetryBanner score={feedback.score} onRetry={handleRetry} onShowTips={() => setShowTipsModal(true)} />
-
-            <div className="flex flex-col gap-3">
-              {feedback.score >= 60 && (
-                <Button variant="ghost" onClick={() => setShowTipsModal(true)} className="w-full">
-                  発音のコツを見る 📖
-                </Button>
+            {/* Actions */}
+            <div className="flex flex-col gap-3 mb-2">
+              {feedback.score < 70 && (
+                <button onClick={() => setShowTipsModal(true)}
+                  className="btn-press w-full rounded-2xl bg-brand-navy py-4 text-base font-black text-white shadow-[0_4px_0_#0f2040] min-h-[56px]">
+                  📖 発音のコツを見る
+                </button>
               )}
-              <Button variant="secondary" onClick={handleRetry} className="w-full">
-                もう一度挑戦する 🎤
-              </Button>
-              <Button variant="ghost" onClick={() => router.push("/practice")} className="w-full">
-                別のコンテンツへ →
-              </Button>
+              <button onClick={handleRetry}
+                className="btn-press w-full rounded-2xl bg-brand-green py-4 text-base font-black text-white shadow-[0_4px_0_#46A302] min-h-[56px]">
+                🎤 もう一度挑戦！
+              </button>
+              <button onClick={() => router.push("/practice")}
+                className="w-full rounded-2xl border-2 border-gray-200 py-3 text-sm font-bold text-gray-500 min-h-[44px]">
+                別のレッスンへ →
+              </button>
             </div>
-          </div>
+          </>
         )}
       </div>
     </div>
