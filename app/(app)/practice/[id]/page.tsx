@@ -57,8 +57,15 @@ export default function PracticeSessionPage() {
       });
       if (!res.ok) {
         let msg = "フィードバックの取得に失敗しました。";
-        try { const d = await res.json() as { error?: string }; msg = d.error ?? msg; } catch { /* non-JSON */ }
-        showToast(msg, res.status === 429 ? "warning" : "error");
+        let apiUnavailable = false;
+        try {
+          const d = await res.json() as { error?: string; apiUnavailable?: boolean };
+          msg = d.error ?? msg;
+          apiUnavailable = d.apiUnavailable ?? false;
+        } catch { /* non-JSON */ }
+        showToast(msg, "warning");
+        // API利用不可の場合は発音コツモーダルを自動表示
+        if (apiUnavailable) setShowTipsModal(true);
         return;
       }
       const result: FeedbackResult = await res.json();

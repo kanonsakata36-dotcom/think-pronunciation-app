@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
       errorMessage.toLowerCase().includes("rate limit")
     ) {
       return NextResponse.json(
-        { error: "AIフィードバックの利用制限に達しました。しばらく時間をおいて再試行してください。" },
+        { error: "AI採点が現在ご利用いただけません。発音のコツを参考に練習を続けましょう！", apiUnavailable: true },
         { status: 429 }
       );
     }
