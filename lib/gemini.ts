@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI, type GenerativeModel } from "@google/generative-ai";
+import Groq, { toFile } from "groq-sdk";
 import logger from "./logger";
 
 export interface FeedbackRequest {
@@ -18,21 +18,20 @@ export interface FeedbackResponse {
 
 export interface AudioFeedbackRequest {
   audioBase64: string;
-  mimeType: string; // クライアントから "audio/wav" が来る
+  mimeType: string;
   targetText: string;
   targetPhonemes: string[];
 }
 
 // Lazy singleton
-let _model: GenerativeModel | undefined;
+let _groq: Groq | undefined;
 
-function getModel(): GenerativeModel {
-  if (_model) return _model;
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error("GEMINI_API_KEY environment variable is not set");
-  const genAI = new GoogleGenerativeAI(apiKey);
-  _model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
-  return _model;
+function getGroq(): Groq {
+  if (_groq) return _groq;
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) throw new Error("GROQ_API_KEY environment variable is not set");
+  _groq = new Groq({ apiKey });
+  return _groq;
 }
 
 // -------------------------------------------------------------------
@@ -115,19 +114,21 @@ function localFallbackFeedback(req: FeedbackRequest): FeedbackResponse {
 }
 
 // -------------------------------------------------------------------
-// Public API
+// Feedback prompt
 // -------------------------------------------------------------------
-
-const AUDIO_PROMPT = (targetText: string, phonemes: string[]) => `あなたは英語発音の専門家です。添付された音声に含まれる英語の発音を評価してください。
+function buildFeedbackPrompt(
+  targetText: string,
+  recognizedText: string,
+  phonemes: string[]
+): string {
+  return `あなたは英語発音の専門家です。日本人英語学習者の発音を評価してください。
 
 目標テキスト: "${targetText}"
+認識されたテキスト: "${recognizedText}"
 対象音素: ${phonemes.join(", ")}
 
-まず音声から話された内容を書き起こし、目標テキストとの発音の一致度を評価してください。
-
-以下のJSON形式のみで返してください（コードブロック・余分なテキスト不要）:
+以下のJSON形式のみで返してください（コードブロック不要）:
 {
-  "recognizedText": "音声から書き起こしたテキスト",
   "score": <0-100の整数>,
   "feedback": ["具体的なフィードバック1", "具体的なフィードバック2"],
   "tips": ["改善のヒント1", "改善のヒント2"],
@@ -135,19 +136,16 @@ const AUDIO_PROMPT = (targetText: string, phonemes: string[]) => `あなたは�
   "phonemeIssues": ["問題のある音素1", "問題のある音素2"]
 }
 
-スコア基準:
-- 90-100: ほぼ完璧（ネイティブに近い）
-- 70-89: 良い（意味は伝わる、改善の余地あり）
-- 50-69: 普通（発音の改善が必要）
-- 30-49: 要練習（発音に大きな問題あり）
-- 0-29: 大幅な練習が必要
-
-音声が無音または関係ない内容の場合はスコアを0にしてください。
+スコア基準: 90-100完璧, 70-89良い, 50-69普通, 30-49要練習, 0-29大幅練習必要
 すべて日本語で回答してください。`;
+}
+
+// -------------------------------------------------------------------
+// Public API
+// -------------------------------------------------------------------
 
 /**
- * 音声（WAV base64）をGemini inlineData で直接評価する。
- * クライアント側で audio/wav に変換済みのため Files API 不要。
+ * 音声（WAV base64）をGroq Whisperで書き起こし、LLaMAでフィードバック生成。
  */
 export async function generateFeedbackFromAudio(
   req: AudioFeedbackRequest
@@ -168,47 +166,69 @@ export async function generateFeedbackFromAudio(
     };
   }
 
-  logger.debug(
-    "Calling Gemini inlineData, mimeType:",
-    req.mimeType,
-    "size:",
-    audioBuffer.length
-  );
-
-  const prompt = AUDIO_PROMPT(req.targetText, req.targetPhonemes);
+  logger.debug("Calling Groq Whisper, size:", audioBuffer.length, "bytes");
 
   try {
-    const model = getModel();
-    const result = await model.generateContent([
-      {
-        inlineData: {
-          mimeType: req.mimeType, // "audio/wav"
-          data: req.audioBase64,
-        },
-      },
-      prompt,
-    ]);
+    const groq = getGroq();
 
-    const responseText = result.response.text();
-    logger.debug("Gemini response length:", responseText.length);
+    // Step 1: 音声→テキスト（Whisper）
+    const audioFile = await toFile(audioBuffer, "audio.wav", {
+      type: "audio/wav",
+    });
 
-    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      throw new Error(`No JSON in response: ${responseText.slice(0, 200)}`);
+    const transcription = await groq.audio.transcriptions.create({
+      file: audioFile,
+      model: "whisper-large-v3-turbo",
+      language: "en",
+      response_format: "json",
+    });
+
+    const recognizedText = transcription.text.trim();
+    logger.debug("Whisper recognized:", recognizedText);
+
+    if (!recognizedText) {
+      return {
+        score: 0,
+        feedback: ["音声が認識できませんでした。もう少し大きな声で、はっきり発音してみてください。"],
+        tips: ["マイクに近づいて発音するとうまく認識されます。"],
+        overallComment: "もう一度チャレンジしてみよう！",
+        phonemeIssues: req.targetPhonemes,
+        recognizedText: "",
+      };
     }
 
-    const parsed = JSON.parse(jsonMatch[0]) as FeedbackResponse;
+    // Step 2: フィードバック生成（LLaMA）
+    const prompt = buildFeedbackPrompt(
+      req.targetText,
+      recognizedText,
+      req.targetPhonemes
+    );
+
+    const completion = await groq.chat.completions.create({
+      model: "llama-3.3-70b-versatile",
+      messages: [{ role: "user", content: prompt }],
+      response_format: { type: "json_object" },
+      max_tokens: 1024,
+      temperature: 0.3,
+    });
+
+    const content = completion.choices[0]?.message?.content ?? "{}";
+    logger.debug("LLaMA response length:", content.length);
+
+    const parsed = JSON.parse(content) as FeedbackResponse;
     parsed.score = Math.max(0, Math.min(100, Math.round(parsed.score)));
+    parsed.recognizedText = recognizedText;
     return parsed;
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     logger.error("generateFeedbackFromAudio failed:", msg);
 
-    // 429 / quota は呼び出し元（API route）へ伝播
+    // レート制限は呼び出し元へ伝播
     if (
       msg.includes("429") ||
       msg.toLowerCase().includes("quota") ||
-      msg.toLowerCase().includes("rate limit")
+      msg.toLowerCase().includes("rate limit") ||
+      msg.toLowerCase().includes("rate_limit")
     ) {
       throw error;
     }
@@ -227,40 +247,31 @@ export async function generateFeedbackFromAudio(
 export async function generatePronunciationFeedback(
   req: FeedbackRequest
 ): Promise<FeedbackResponse> {
-  const prompt = `あなたは英語発音の専門家です。日本人英語学習者の発音を評価してください。
+  const prompt = buildFeedbackPrompt(
+    req.targetText,
+    req.recognizedText,
+    req.targetPhonemes
+  );
 
-目標テキスト: "${req.targetText}"
-認識されたテキスト: "${req.recognizedText}"
-対象音素: ${req.targetPhonemes.join(", ")}
-
-以下のJSON形式のみで返してください（コードブロック不要）:
-{
-  "score": <0-100の整数>,
-  "feedback": ["具体的なフィードバック1", "具体的なフィードバック2"],
-  "tips": ["改善のヒント1", "改善のヒント2"],
-  "overallComment": "全体的なコメント（日本語で励ます内容）",
-  "phonemeIssues": ["問題のある音素1", "問題のある音素2"]
-}
-
-スコア基準: 90-100完璧, 70-89良い, 50-69普通, 30-49要練習, 0-29大幅練習必要
-すべて日本語で回答してください。`;
-
-  logger.debug("Calling Gemini API for text feedback");
+  logger.debug("Calling Groq LLaMA for text feedback");
 
   try {
-    const model = getModel();
-    const result = await model.generateContent(prompt);
-    const responseText = result.response.text();
+    const groq = getGroq();
+    const completion = await groq.chat.completions.create({
+      model: "llama-3.3-70b-versatile",
+      messages: [{ role: "user", content: prompt }],
+      response_format: { type: "json_object" },
+      max_tokens: 1024,
+      temperature: 0.3,
+    });
 
-    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) throw new Error("Failed to parse Gemini response as JSON");
-
-    const parsed = JSON.parse(jsonMatch[0]) as FeedbackResponse;
+    const content = completion.choices[0]?.message?.content ?? "{}";
+    const parsed = JSON.parse(content) as FeedbackResponse;
     parsed.score = Math.max(0, Math.min(100, Math.round(parsed.score)));
     return parsed;
   } catch (error) {
     logger.debug(
-      "Gemini unavailable, using local fallback:",
+      "Groq unavailable, using local fallback:",
       error instanceof Error ? error.message : error
     );
     return localFallbackFeedback(req);
