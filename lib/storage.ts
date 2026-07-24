@@ -5,6 +5,23 @@ import type { PracticeSession, DashboardStats } from "@/types/practice";
 const STORAGE_KEY = "think_practice_sessions";
 const MAX_SESSIONS = 200;
 
+export const PASS_SCORE = 60;
+
+/** スコアがPASS_SCORE以上のセッションがある contentId の集合を返す */
+export function loadPassedContentIds(): Set<string> {
+  const sessions = loadPracticeSessions();
+  const bestScores = new Map<string, number>();
+  for (const s of sessions) {
+    const prev = bestScores.get(s.contentId) ?? 0;
+    if (s.score > prev) bestScores.set(s.contentId, s.score);
+  }
+  const passed = new Set<string>();
+  bestScores.forEach((score, id) => {
+    if (score >= PASS_SCORE) passed.add(id);
+  });
+  return passed;
+}
+
 export function savePracticeSession(
   session: Omit<PracticeSession, "_id" | "userId" | "createdAt">
 ): void {

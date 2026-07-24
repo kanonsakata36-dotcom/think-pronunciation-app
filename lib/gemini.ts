@@ -114,18 +114,40 @@ function localFallbackFeedback(req: FeedbackRequest): FeedbackResponse {
 }
 
 // -------------------------------------------------------------------
+// Helpers
+// -------------------------------------------------------------------
+function normalizeForComparison(text: string): string {
+  return text.toLowerCase().replace(/[^a-z\s]/g, "").replace(/\s+/g, " ").trim();
+}
+
+function stringSimilarity(a: string, b: string): number {
+  if (!a && !b) return 1;
+  if (!a || !b) return 0;
+  const dist = levenshtein(a, b);
+  return Math.max(0, 1 - dist / Math.max(a.length, b.length, 1));
+}
+
+// -------------------------------------------------------------------
 // Feedback prompt
 // -------------------------------------------------------------------
 function buildFeedbackPrompt(
   targetText: string,
   recognizedText: string,
-  phonemes: string[]
+  phonemes: string[],
+  similarityPct: number
 ): string {
   return `あなたは英語発音の専門家です。日本人英語学習者の発音を評価してください。
 
 目標テキスト: "${targetText}"
 認識されたテキスト: "${recognizedText}"
 対象音素: ${phonemes.join(", ")}
+テキスト一致率: ${similarityPct}%（Whisper書き起こしと目標テキストの一致度）
+
+採点の注意:
+- 一致率95%以上 → スコアは90〜100点が適切
+- 一致率85〜94% → スコアは80〜90点が適切
+- 一致率70〜84% → スコアは65〜80点が適切
+- 一致率70%未満 → スコアは65点未満が適切
 
 以下のJSON形式のみで返してください（コードブロック不要）:
 {
@@ -136,7 +158,6 @@ function buildFeedbackPrompt(
   "phonemeIssues": ["問題のある音素1", "問題のある音素2"]
 }
 
-スコア基準: 90-100完璧, 70-89良い, 50-69普通, 30-49要練習, 0-29大幅練習必要
 すべて日本語で回答してください。`;
 }
 
@@ -197,11 +218,19 @@ export async function generateFeedbackFromAudio(
       };
     }
 
+    // テキスト一致率を計算（スコア補正に使用）
+    const similarity = stringSimilarity(
+      normalizeForComparison(req.targetText),
+      normalizeForComparison(recognizedText)
+    );
+    const similarityPct = Math.round(similarity * 100);
+
     // Step 2: フィードバック生成（LLaMA）
     const prompt = buildFeedbackPrompt(
       req.targetText,
       recognizedText,
-      req.targetPhonemes
+      req.targetPhonemes,
+      similarityPct
     );
 
     const completion = await groq.chat.completions.create({
@@ -217,6 +246,11 @@ export async function generateFeedbackFromAudio(
 
     const parsed = JSON.parse(content) as FeedbackResponse;
     parsed.score = Math.max(0, Math.min(100, Math.round(parsed.score)));
+
+    // テキスト一致率によるスコア下限補正
+    if (similarity >= 0.95 && parsed.score < 90) parsed.score = Math.max(parsed.score, 90);
+    else if (similarity >= 0.85 && parsed.score < 80) parsed.score = Math.max(parsed.score, 80);
+
     parsed.recognizedText = recognizedText;
     return parsed;
   } catch (error) {
@@ -247,10 +281,16 @@ export async function generateFeedbackFromAudio(
 export async function generatePronunciationFeedback(
   req: FeedbackRequest
 ): Promise<FeedbackResponse> {
+  const similarity = stringSimilarity(
+    normalizeForComparison(req.targetText),
+    normalizeForComparison(req.recognizedText)
+  );
+  const similarityPct = Math.round(similarity * 100);
   const prompt = buildFeedbackPrompt(
     req.targetText,
     req.recognizedText,
-    req.targetPhonemes
+    req.targetPhonemes,
+    similarityPct
   );
 
   logger.debug("Calling Groq LLaMA for text feedback");

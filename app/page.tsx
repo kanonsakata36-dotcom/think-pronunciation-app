@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
+import { SmartStartButton } from "@/components/home/SmartStartButton";
 
 export default function LandingPage() {
   return (
@@ -38,12 +39,13 @@ export default function LandingPage() {
 
       {/* CTA buttons */}
       <div className="w-full max-w-sm pb-10 flex flex-col gap-3">
+        <SmartStartButton />
         <Link href="/practice"
-          className="btn-press flex w-full items-center justify-center rounded-2xl bg-brand-green py-4 text-lg font-black text-white shadow-[0_4px_0_#46A302] min-h-[56px]">
-          はじめる
+          className="flex w-full items-center justify-center rounded-2xl border-2 border-brand-green py-3 text-base font-bold text-brand-green min-h-[56px]">
+          コース一覧を見る
         </Link>
         <Link href="/dashboard"
-          className="flex w-full items-center justify-center rounded-2xl border-2 border-gray-200 py-4 text-base font-bold text-gray-600 min-h-[56px]">
+          className="flex w-full items-center justify-center rounded-2xl border-2 border-gray-200 py-3 text-base font-bold text-gray-600 min-h-[44px]">
           練習記録を見る
         </Link>
         <p className="text-center text-xs text-gray-400 mt-1">

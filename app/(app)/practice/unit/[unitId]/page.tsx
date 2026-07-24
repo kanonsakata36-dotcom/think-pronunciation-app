@@ -399,13 +399,19 @@ export default function UnitSessionPage() {
               >
                 🎤 もう一度挑戦
               </button>
-              {/* 次のレッスン or ユニット完了 */}
-              <button
-                onClick={handleNextLesson}
-                className="btn-press w-full rounded-2xl bg-brand-green py-4 text-base font-black text-white shadow-[0_4px_0_#46A302] min-h-[56px]"
-              >
-                {isLastLesson ? "ユニット完了！ 🎉" : `次のレッスンへ → (${lessonIndex + 2}/${totalLessons})`}
-              </button>
+              {/* 次のレッスン or ユニット完了（60点以上で解放） */}
+              {feedback.score >= 60 ? (
+                <button
+                  onClick={handleNextLesson}
+                  className="btn-press w-full rounded-2xl bg-brand-green py-4 text-base font-black text-white shadow-[0_4px_0_#46A302] min-h-[56px]"
+                >
+                  {isLastLesson ? "ユニット完了！ 🎉" : `次のレッスンへ → (${lessonIndex + 2}/${totalLessons})`}
+                </button>
+              ) : (
+                <div className="w-full rounded-2xl bg-gray-100 py-4 text-center text-sm font-bold text-gray-400 min-h-[56px] flex items-center justify-center">
+                  🔒 60点以上で次のレッスンへ進めます
+                </div>
+              )}
             </div>
           </>
         )}
